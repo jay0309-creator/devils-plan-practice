@@ -1,0 +1,174 @@
+/* ---------- 벽바둑 2 화면 ---------- */
+const WG_COL = { me: '#ff8a5c', ai: '#6cb6ff', meD: '#c4542a', aiD: '#2f7fc9' };
+const WG_ART = (() => {
+  let g = '';
+  for (let i = 0; i <= 7; i++) { const c = 30 + i * 20; g += `<line x1="30" y1="${c - 20}" x2="170" y2="${c - 20}"/><line x1="${c}" y1="10" x2="${c}" y2="150"/>`; }
+  const walls = [[50, 50, 50, 90, '#c4542a'], [50, 90, 90, 90, '#c4542a'], [130, 30, 130, 70, '#2f7fc9'], [110, 70, 150, 70, '#2f7fc9'], [90, 110, 90, 150, '#c4542a']];
+  const w = walls.map(([a, b, c, d, col]) => `<line x1="${a}" y1="${b}" x2="${c}" y2="${d}" stroke="${col}" stroke-width="5" stroke-linecap="round"/>`).join('');
+  return `<svg viewBox="0 0 200 150" aria-hidden="true"><rect x="30" y="10" width="140" height="140" fill="#2a5a4b"/><rect x="30" y="10" width="40" height="80" fill="#ff8a5c" opacity=".22"/>
+  <g stroke="#f3eee3" stroke-opacity=".18" stroke-width="1">${g}</g>${w}
+  <rect x="34" y="34" width="12" height="12" rx="3" fill="#ff8a5c"/><circle cx="60" cy="60" r="7" fill="#ff8a5c"/><rect x="134" y="34" width="12" height="12" rx="3" fill="#6cb6ff"/><circle cx="120" cy="120" r="7" fill="#6cb6ff"/><circle cx="140" cy="100" r="7" fill="#6cb6ff"/></svg>`;
+})();
+const WG_RULES = `<ul>
+<li>7×7 판에서 1:1로 둬요. 각자 사각 말 2개와 원형 말 2개를 써요</li>
+<li>원형 말은 고정 자리에서 시작해요: 선공 B2·F6, 후공 F2·B6. 사각 말은 선공 → 후공 → 후공 → 선공 순서로 빈 칸에 놓아요</li>
+<li>내 차례에 말 하나를 반드시 움직여요. 사각 말은 한 방향으로 1~2칸 직진, 원형 말은 1칸 간 뒤 왼쪽·오른쪽으로 꺾어 1칸 더 갈 수 있어요 (1칸에서 멈춰도 됨)</li>
+<li>다른 말이 있는 칸과 벽은 지나갈 수 없어요</li>
+<li>벽 부수기: 각자 게임당 1번. 지금 가려는 길을 막는 벽 하나를 부수고 그 벽을 지나 이동해요 (다른 말은 못 지나감)</li>
+<li>움직인 말이 선 칸의 네 면 중 한 곳에 벽을 세워요. 이미 벽이 있거나 판 가장자리인 면은 안 돼요</li>
+<li>모든 말이 벽으로 갈라지면 끝. 내 말만 있는 구역의 칸 수 합이 많은 쪽이 이기고, 같으면 가장 큰 구역이 넓은 쪽이 이겨요. 그래도 같으면 무승부</li>
+<li>한 차례 90초. 넘기면 무작위로 움직이고 벽을 세워요</li></ul>
+<p class="note">가정: 판 7×7 · 원형 말 고정 자리는 시즌2 1:1 자리를 따름 · 도착한 뒤 벽 세울 면이 없는 칸으로는 이동 불가 · 움직일 말이 없으면 차례가 자동으로 넘어감 · 둘 다 못 움직이면 끝나고, 섞인 구역은 각 말이 선 칸만 점수 · 선공은 무작위</p>`;
+const WG_SIDE = ['위쪽', '오른쪽', '아래쪽', '왼쪽'];
+function startWG() {
+  clearView(); location.hash = 'wall-go-2';
+  const lv = settings.level, me = Math.random() < 0.5 ? 1 : 2, ai = 3 - me;
+  const st = { s: WG.newState(), queue: [1, 2, 2, 1], phase: 'place', turn: 1, sel: null, from: null, dest: null, log: [], last: null, over: false };
+  const nm = p => 'ABCDEFG'[p % 7] + (Math.floor(p / 7) + 1);
+  const col = o => o === me ? WG_COL.me : WG_COL.ai, colD = o => o === me ? WG_COL.meD : WG_COL.aiD;
+  const who = o => o === me ? '나' : '컴퓨터';
+  let stopT = () => { };
+  app.innerHTML = gameBar('벽바둑 2', WG_RULES) + `<div class="status" id="wst"></div>
+  <div class="pgl"><div><div class="bwrap" style="background:#163f33"><svg id="wb" viewBox="0 0 380 380" role="img" aria-label="7×7 벽바둑 판"></svg></div></div>
+  <div><div class="panel" id="wp"></div><div class="log" id="wl"></div></div></div>`;
+  bindBar();
+  const svg = $('#wb'), X = p => 15 + (p % 7) * 50, Y = p => 15 + Math.floor(p / 7) * 50;
+  svg.addEventListener('click', e => {
+    const side = e.target.closest('[data-side]');
+    if (side && st.phase === 'wall') { buildWall(+side.dataset.side); return; }
+    const m = svg.getScreenCTM(); if (!m) return;
+    const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; const q = pt.matrixTransform(m.inverse());
+    const c = Math.floor((q.x - 15) / 50), r = Math.floor((q.y - 15) / 50);
+    if (c < 0 || r < 0 || c > 6 || r > 6) return;
+    cellTap(r * 7 + c);
+  });
+  function cellTap(p) {
+    const O = WG.occ(st.s);
+    if (st.phase === 'place') { if (O[p] || st.queue[0] !== me) return; placeHuman(p); return; }
+    if (st.phase === 'move') {
+      const i = st.s.pcs.findIndex(x => x.p === p && x.o === me);
+      if (i >= 0) { st.sel = targets(i).length ? i : null; draw(); if (st.sel === null) say(st.brkMode ? '이 말은 부술 벽이 없어요' : '이 말은 지금 움직일 수 없어요', true); return; }
+      if (st.sel === null) return;
+      if (st.brkMode) {
+        const d = WG.brkDests(st.s, st.sel).find(x => x.q === p); if (!d) return;
+        st.broken = { b: d.b, old: st.s[d.b[0]][d.b[1]] }; st.s[d.b[0]][d.b[1]] = 0;
+      } else if (!WG.dests(st.s, st.sel).includes(p)) return;
+      st.from = st.s.pcs[st.sel].p; st.s.pcs[st.sel].p = p; st.dest = p; st.phase = 'wall'; draw();
+    }
+  }
+  const targets = i => st.brkMode ? WG.brkDests(st.s, i).map(d => d.q) : WG.dests(st.s, i);
+  function say(t, err) { const m = $('#wmsg'); if (m) { m.textContent = t; m.className = 'msg' + (err ? ' err' : ''); } }
+  function drawBoard() {
+    const sc = WG.score(st.s), owned = new Map();
+    sc.regs.forEach((R, k) => { if (R.owners.size === 1) owned.set(k, [...R.owners][0]); });
+    let s = `<rect width="380" height="380" fill="#163f33"/>`;
+    for (let p = 0; p < 49; p++) {
+      const o = owned.get(sc.id[p]);
+      s += `<rect x="${X(p)}" y="${Y(p)}" width="50" height="50" fill="${o ? col(o) : '#215244'}" fill-opacity="${o ? .28 : 1}"/>`;
+    }
+    s += '<g stroke="#f3eee3" stroke-opacity=".16" stroke-width="1">';
+    for (let i = 0; i <= 7; i++) { const c = 15 + i * 50; s += `<line x1="15" y1="${c}" x2="365" y2="${c}"/><line x1="${c}" y1="15" x2="${c}" y2="365"/>`; }
+    s += '</g><g font-size="9" fill="#b4c2b9" text-anchor="middle">';
+    for (let i = 0; i < 7; i++) s += `<text x="${40 + i * 50}" y="11">${'ABCDEFG'[i]}</text><text x="7" y="${44 + i * 50}">${i + 1}</text>`;
+    s += '</g><rect x="15" y="15" width="350" height="350" fill="none" stroke="#f3eee3" stroke-opacity=".6" stroke-width="3"/>';
+    const H = st.s.H, V = st.s.V;
+    for (let r = 0; r < 6; r++) for (let c = 0; c < 7; c++) { const o = H[r * 7 + c]; if (o) s += `<line x1="${15 + c * 50 + 3}" y1="${15 + (r + 1) * 50}" x2="${15 + (c + 1) * 50 - 3}" y2="${15 + (r + 1) * 50}" stroke="${colD(o)}" stroke-width="7" stroke-linecap="round"/>`; }
+    for (let r = 0; r < 7; r++) for (let c = 0; c < 6; c++) { const o = V[r * 6 + c]; if (o) s += `<line x1="${15 + (c + 1) * 50}" y1="${15 + r * 50 + 3}" x2="${15 + (c + 1) * 50}" y2="${15 + (r + 1) * 50 - 3}" stroke="${colD(o)}" stroke-width="7" stroke-linecap="round"/>`; }
+    if (st.last) { const [p, sd] = st.last; const cx = X(p) + 25, cy = Y(p) + 25, d = [[0, -25], [25, 0], [0, 25], [-25, 0]][sd]; s += `<circle cx="${cx + d[0]}" cy="${cy + d[1]}" r="4.5" fill="#fff"/>`; }
+    if (st.phase === 'move' && st.sel !== null) for (const q of new Set(targets(st.sel))) s += `<circle cx="${X(q) + 25}" cy="${Y(q) + 25}" r="7" fill="${st.brkMode ? '#ff6b57' : '#f3eee3'}" opacity="${st.brkMode ? .9 : .55}"/>`;
+    if (st.phase === 'place') { const O = WG.occ(st.s); for (let p = 0; p < 49; p++) if (!O[p]) s += `<circle cx="${X(p) + 25}" cy="${Y(p) + 25}" r="3" fill="#f3eee3" opacity=".35"/>`; }
+    st.s.pcs.forEach((x, i) => {
+      const cx = X(x.p) + 25, cy = Y(x.p) + 25, ring = (st.phase === 'move' && st.sel === i) || (st.phase === 'wall' && x.p === st.dest);
+      if (ring) s += `<circle cx="${cx}" cy="${cy}" r="21" fill="none" stroke="#fff" stroke-width="2.5"/>`;
+      s += x.t === 's' ? `<rect x="${cx - 14}" y="${cy - 14}" width="28" height="28" rx="5" fill="${col(x.o)}" stroke="${colD(x.o)}" stroke-width="2.5"/>`
+        : `<circle cx="${cx}" cy="${cy}" r="14.5" fill="${col(x.o)}" stroke="${colD(x.o)}" stroke-width="2.5"/>`;
+    });
+    if (st.phase === 'wall') {
+      const p = st.dest, x0 = X(p), y0 = Y(p);
+      const bars = [[x0 + 4, y0 - 7, 42, 14], [x0 + 43, y0 + 4, 14, 42], [x0 + 4, y0 + 43, 42, 14], [x0 - 7, y0 + 4, 14, 42]];
+      bars.forEach((b, sd) => { if (WG.canBuild(st.s, p, sd)) s += `<rect data-side="${sd}" x="${b[0]}" y="${b[1]}" width="${b[2]}" height="${b[3]}" rx="5" fill="${WG_COL.me}" opacity=".75" style="cursor:pointer"/>`; });
+    }
+    svg.innerHTML = s;
+  }
+  function drawStatus() {
+    const sc = WG.score(st.s);
+    $('#wst').innerHTML = `<span><b>${st.phase === 'place' ? '사각 말 배치' : st.over ? '대국 종료' : (st.turn === me ? '내 차례' : '컴퓨터 차례')}</b> · 나 ${me === 1 ? '선공' : '후공'}</span>
+      <span class="row"><span class="pill"><i class="dot" style="background:${WG_COL.me}"></i>나 <b>${sc[me]}칸</b></span><span class="pill"><i class="dot" style="background:${WG_COL.ai}"></i>컴퓨터 <b>${sc[ai]}칸</b></span><span class="pill" style="color:#b4c2b9">벽 부수기 나 ${st.s.brk[me] ? 1 : 0} · 컴 ${st.s.brk[ai] ? 1 : 0}</span></span>`;
+  }
+  function drawPanel() {
+    const wp = $('#wp');
+    if (st.phase === 'place') {
+      wp.innerHTML = st.queue[0] === me ? `<h3>사각 말 놓기</h3><p>빈 칸을 눌러 사각 말을 놓으세요. (남은 배치: 나 ${st.queue.filter(o => o === me).length}개)</p><p class="msg" id="wmsg"></p>`
+        : `<h3>컴퓨터가 사각 말을 놓는 중</h3><p><span class="think"></span> 잠시만요</p>`;
+      return;
+    }
+    if (st.over) return;
+    if (st.turn !== me) { wp.innerHTML = `<h3>컴퓨터 차례</h3><p><span class="think"></span> 이동하고 벽을 세우는 중</p>`; return; }
+    if (st.phase === 'move') {
+      wp.innerHTML = `<div id="tm"></div><h3>말을 움직이세요</h3><p>${st.sel === null ? '움직일 내 말을 누르세요.' : '점으로 표시된 칸 중 하나를 누르세요. 다른 말을 누르면 바꿀 수 있어요.'}</p>
+        <p class="msg">사각 말 ■ 직진 1~2칸 · 원형 말 ● 1칸 + 꺾어서 1칸</p>
+        ${st.s.brk[me] ? `<div class="row" style="margin:8px 0"><button class="btn sm" id="brk" aria-pressed="${!!st.brkMode}" style="${st.brkMode ? 'background:#ff6b57;color:#1b0f0c;border-color:#ff6b57' : ''}">${st.brkMode ? '벽 부수기 켜짐 (끄기)' : '벽 부수기 쓰기 (1회)'}</button></div>${st.brkMode ? '<p class="msg">빨간 점: 벽 하나를 부수고 갈 수 있는 칸</p>' : ''}` : ''}<p class="msg" id="wmsg"></p>`;
+      const bb = $('#brk'); if (bb) bb.onclick = () => { st.brkMode = !st.brkMode; st.sel = null; draw(); };
+      if (!st.tmOn) { stopT(); stopT = timer($('#tm'), 90, timeout); st.tmEl = $('#tm'); st.tmOn = true; } else $('#tm').replaceWith(st.tmEl);
+      return;
+    }
+    if (st.phase === 'wall') {
+      wp.innerHTML = `<div id="tm"></div><h3>벽 세우기</h3><p>${nm(st.from)} → ${nm(st.dest)}로 옮겼어요${st.broken ? ' (벽 부숨)' : ''}. 이 칸의 어느 면에 벽을 세울까요?</p>
+        <div class="row" style="margin:8px 0">${[0, 1, 2, 3].map(sd => `<button class="btn" data-w="${sd}" ${WG.canBuild(st.s, st.dest, sd) ? '' : 'disabled'}>${WG_SIDE[sd]}</button>`).join('')}</div>
+        <div class="row"><button class="btn sm" id="undo">이동 취소</button></div><p class="msg">판 위 주황색 막대를 눌러도 돼요.</p>`;
+      $('#tm').replaceWith(st.tmEl);
+      wp.querySelectorAll('[data-w]').forEach(b => b.onclick = () => buildWall(+b.dataset.w));
+      $('#undo').onclick = () => { st.s.pcs[st.sel].p = st.from; if (st.broken) { st.s[st.broken.b[0]][st.broken.b[1]] = st.broken.old; st.broken = null; } st.dest = null; st.phase = 'move'; draw(); };
+    }
+  }
+  function drawLog() { $('#wl').innerHTML = st.log.length ? `<ol reversed>${st.log.slice(0, 8).map(t => `<li>${t}</li>`).join('')}</ol>` : ''; }
+  function draw() { drawStatus(); drawBoard(); drawPanel(); drawLog(); }
+  // 배치
+  function placeHuman(p) { st.s.pcs.push({ p, t: 's', o: me }); st.log.unshift(`나: 사각 말 ${nm(p)}에 배치`); st.queue.shift(); nextPlace(); }
+  function nextPlace() {
+    if (!st.queue.length) { st.phase = 'move'; st.turn = 1; startTurn(); return; }
+    draw();
+    if (st.queue[0] === ai) later(() => { const p = WG.aiPlace(st.s, ai, lv); st.s.pcs.push({ p, t: 's', o: ai }); st.log.unshift(`컴퓨터: 사각 말 ${nm(p)}에 배치`); st.queue.shift(); nextPlace(); }, 500);
+  }
+  // 차례 진행
+  function startTurn() {
+    const done = WG.ended(st.s); if (done) return finish(done);
+    const acts = WG.actions(st.s, st.turn);
+    if (!acts.length) { st.log.unshift(`${who(st.turn)}: 움직일 말이 없어 차례를 넘김`); st.turn = 3 - st.turn; return startTurn(); }
+    st.sel = null; st.dest = null; st.tmOn = false; st.brkMode = false; st.broken = null;
+    if (st.turn === me) { st.phase = 'move'; draw(); return; }
+    st.phase = 'ai'; draw();
+    later(() => {
+      const a = WG.aiAction(st.s, ai, lv); if (!a) { st.turn = me; return startTurn(); }
+      const from = st.s.pcs[a[0]].p, t = st.s.pcs[a[0]].t; WG.apply(st.s, a, ai); st.last = [a[1], a[2]];
+      st.log.unshift(`컴퓨터: ${t === 's' ? '사각' : '원형'} ${nm(from)}→${nm(a[1])}${a[3] ? ' (벽 부숨)' : ''}, ${WG_SIDE[a[2]]} 벽`);
+      if (a[3]) toast('컴퓨터가 벽 부수기를 썼어요');
+      st.turn = me; startTurn();
+    }, 550);
+  }
+  function buildWall(sd) {
+    if (st.phase !== 'wall' || !WG.canBuild(st.s, st.dest, sd)) return;
+    stopT(); WG.setWall(st.s, st.dest, sd, me); st.last = [st.dest, sd];
+    if (st.broken) st.s.brk[me] = false;
+    st.log.unshift(`나: ${st.s.pcs[st.sel].t === 's' ? '사각' : '원형'} ${nm(st.from)}→${nm(st.dest)}${st.broken ? ' (벽 부숨)' : ''}, ${WG_SIDE[sd]} 벽`); st.broken = null;
+    st.phase = 'move'; st.turn = ai; startTurn();
+  }
+  function timeout() {
+    if (st.phase === 'wall') { st.s.pcs[st.sel].p = st.from; if (st.broken) { st.s[st.broken.b[0]][st.broken.b[1]] = st.broken.old; st.broken = null; } st.phase = 'move'; }
+    const all = WG.actions(st.s, me), plain = all.filter(x => !x[3]), acts = plain.length ? plain : all, a = acts[Math.floor(Math.random() * acts.length)];
+    const from = st.s.pcs[a[0]].p; WG.apply(st.s, a, me); st.last = [a[1], a[2]];
+    st.log.unshift(`나(시간 초과): ${nm(from)}→${nm(a[1])}, ${WG_SIDE[a[2]]} 벽`); toast('시간 초과: 무작위로 움직이고 벽을 세웠어요');
+    st.turn = ai; startTurn();
+  }
+  function finish(sc) {
+    stopT(); st.over = true; st.phase = 'over'; draw();
+    const w = WG.winner(sc), tie = sc[1] === sc[2];
+    $('#wp').innerHTML = `<h3>대국 종료</h3><p>나 ${sc[me]}칸 · 컴퓨터 ${sc[ai]}칸</p><div class="row"><button class="btn pri" id="again">다시 하기</button></div>`;
+    $('#again').onclick = startWG;
+    modal(w === me ? '승리했어요' : w === ai ? '컴퓨터 승리' : '무승부',
+      `<p>나 <b>${sc[me]}칸</b> · 컴퓨터 <b>${sc[ai]}칸</b></p>${tie && w ? `<p class="msg">칸 수가 같아 가장 큰 구역으로 갈랐어요 (나 ${sc.big[me]}칸 · 컴퓨터 ${sc.big[ai]}칸)</p>` : ''}${sc.stuck ? '<p class="msg">둘 다 더 움직일 수 없어 끝났어요.</p>' : ''}`,
+      [{ label: '다시 하기', pri: true, fn: startWG }, { label: '판 보기' }, { label: '게임 선택', fn: home }]);
+  }
+  later(() => toast(`나는 ${me === 1 ? '선공' : '후공'}이에요. 원형 말 ${me === 1 ? 'B2·F6' : 'F2·B6'}`), 50);
+  nextPlace();
+}
