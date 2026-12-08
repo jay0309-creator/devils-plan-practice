@@ -110,11 +110,18 @@ const WG = (() => {
     }
     return res;
   }
-  // 종료 판정: 모든 말이 갈라졌거나, 두 사람 모두 움직일 수 없을 때(이때 섞인 구역은 말이 선 칸만 그 말의 점수)
+  // 종료 판정: 모든 말이 갈라졌거나, 남은 섞인 구역이 모두 '굳었을' 때
+  // 굳은 구역 = 그 안의 말이 하나도 (일반 이동으로) 움직일 수 없는 섞인 구역. 더는 바뀔 수 없으므로 갈라진 것으로 보고,
+  // 그 구역은 각 말이 선 칸만 그 말의 점수로 계산. 방송 규칙처럼 벽 부수기가 남아 있어도 게임은 끝남
   function ended(st) {
     const sc = score(st);
     if (sc.over) return sc;
-    if (actions(st, 1).length || actions(st, 2).length) return null;
+    const O = occ(st);
+    const canMove = i => dests(st, i, O).length > 0;
+    for (const R of sc.regs) if (R.owners.size > 1) {
+      const rid = sc.id[R.cells[0]];
+      if (st.pcs.some((x, i) => sc.id[x.p] === rid && canMove(i))) return null;
+    }
     for (const R of sc.regs) if (R.owners.size > 1) for (const x of st.pcs) if (sc.id[x.p] === sc.id[R.cells[0]]) { sc[x.o]++; sc.big[x.o] = Math.max(sc.big[x.o], 1); }
     sc.over = true; sc.stuck = true; return sc;
   }

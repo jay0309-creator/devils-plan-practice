@@ -971,11 +971,18 @@ const WG = (() => {
     }
     return res;
   }
-  // 종료 판정: 모든 말이 갈라졌거나, 두 사람 모두 움직일 수 없을 때(이때 섞인 구역은 말이 선 칸만 그 말의 점수)
+  // 종료 판정: 모든 말이 갈라졌거나, 남은 섞인 구역이 모두 '굳었을' 때
+  // 굳은 구역 = 그 안의 말이 하나도 (일반 이동으로) 움직일 수 없는 섞인 구역. 더는 바뀔 수 없으므로 갈라진 것으로 보고,
+  // 그 구역은 각 말이 선 칸만 그 말의 점수로 계산. 방송 규칙처럼 벽 부수기가 남아 있어도 게임은 끝남
   function ended(st) {
     const sc = score(st);
     if (sc.over) return sc;
-    if (actions(st, 1).length || actions(st, 2).length) return null;
+    const O = occ(st);
+    const canMove = i => dests(st, i, O).length > 0;
+    for (const R of sc.regs) if (R.owners.size > 1) {
+      const rid = sc.id[R.cells[0]];
+      if (st.pcs.some((x, i) => sc.id[x.p] === rid && canMove(i))) return null;
+    }
     for (const R of sc.regs) if (R.owners.size > 1) for (const x of st.pcs) if (sc.id[x.p] === sc.id[R.cells[0]]) { sc[x.o]++; sc.big[x.o] = Math.max(sc.big[x.o], 1); }
     sc.over = true; sc.stuck = true; return sc;
   }
@@ -1379,7 +1386,7 @@ const WG_RULES = `<ul>
 <li>움직인 말이 선 칸의 네 면 중 한 곳에 벽을 세워요. 이미 벽이 있거나 판 가장자리인 면은 안 돼요</li>
 <li>모든 플레이어의 말이 벽으로 서로 다른 영역에 완전히 분리되면 즉시 끝나요. 내 말끼리는 같은 영역에 있어도 괜찮아요 (상대 말과 섞여 있지만 않으면 됨)</li><li>자기 말이 속한 영역의 칸 수 합계가 큰 쪽이 이기고, 같으면 가장 넓은 단일 영역이 큰 쪽이 이겨요. 그래도 같으면 무승부</li>
 <li>한 차례 90초. 넘기면 무작위로 움직이고 벽을 세워요</li></ul>
-<p class="note">가정: 판 7×7 · 원형 말 고정 자리는 시즌2 1:1 자리를 따름 · 도착한 뒤 벽 세울 면이 없는 칸으로는 이동 불가 · 움직일 말이 없으면 차례가 자동으로 넘어감 · 둘 다 못 움직이면 끝나고, 섞인 구역은 각 말이 선 칸만 점수 · 선공은 무작위</p>`;
+<p class="note">가정: 판 7×7 · 원형 말 고정 자리는 시즌2 1:1 자리를 따름 · 도착한 뒤 벽 세울 면이 없는 칸으로는 이동 불가 · 움직일 말이 없으면 차례가 자동으로 넘어감 · 상대 말과 같은 영역에 있어도 그 영역의 말이 모두 더 움직일 수 없으면 더 바뀔 수 없으므로 분리된 것으로 보고 즉시 끝냄 (그 영역은 각 말이 선 칸만 점수) · 선공은 무작위</p>`;
 const WG_SIDE = ['위쪽', '오른쪽', '아래쪽', '왼쪽'];
 function startWG() {
   clearView(); location.hash = 'wall-go-2';
@@ -1527,7 +1534,7 @@ function startWG() {
     $('#wp').innerHTML = `<h3>대국 종료</h3><p>나 ${sc[me]}칸 · 컴퓨터 ${sc[ai]}칸</p><div class="row"><button class="btn pri" id="again">다시 하기</button></div>`;
     $('#again').onclick = startWG;
     modal(w === me ? '승리했어요' : w === ai ? '컴퓨터 승리' : '무승부',
-      `<p>나 <b>${sc[me]}칸</b> · 컴퓨터 <b>${sc[ai]}칸</b></p>${tie && w ? `<p class="msg">칸 수가 같아 가장 큰 구역으로 갈랐어요 (나 ${sc.big[me]}칸 · 컴퓨터 ${sc.big[ai]}칸)</p>` : ''}${sc.stuck ? '<p class="msg">둘 다 더 움직일 수 없어 끝났어요.</p>' : ''}`,
+      `<p>나 <b>${sc[me]}칸</b> · 컴퓨터 <b>${sc[ai]}칸</b></p>${tie && w ? `<p class="msg">칸 수가 같아 가장 큰 구역으로 갈랐어요 (나 ${sc.big[me]}칸 · 컴퓨터 ${sc.big[ai]}칸)</p>` : ''}${sc.stuck ? '<p class="msg">상대 말과 맞붙은 채 더 움직일 수 없는 영역이 남아, 그 영역은 각 말이 선 칸만 세고 끝냈어요.</p>' : ''}`,
       [{ label: '다시 하기', pri: true, fn: startWG }, { label: '판 보기' }, { label: '게임 선택', fn: home }]);
   }
   later(() => toast(`나는 ${me === 1 ? '선공' : '후공'}이에요. 원형 말 ${me === 1 ? 'B2·F6' : 'F2·B6'}`), 50);
