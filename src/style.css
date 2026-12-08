@@ -231,3 +231,15 @@ h1{font-size:clamp(34px,6vw,50px);text-wrap:balance}
 .near button small{color:var(--mute);font-size:11px}
 @media (max-width:860px){.hwl{grid-template-columns:minmax(0,1fr);grid-template-areas:"ctrl" "board" "side";grid-template-rows:none}}
 [hidden]{display:none!important}
+
+/* 벽바둑 기보 */
+.vnav{margin:10px 0}
+.vnav .btn{min-width:56px}
+.vlist{max-height:260px;overflow:auto;position:relative}
+.vlist ol{margin:0;padding-left:30px}
+.vlist li{margin:0}
+.vlist li button{background:none;border:0;color:inherit;font:inherit;font-size:14px;text-align:left;cursor:pointer;padding:5px 2px;width:100%;min-height:32px;border-radius:6px}
+.vlist li button:hover{background:rgba(243,238,227,.06)}
+.vlist li.cur button{color:var(--coral2);font-weight:700;background:rgba(255,107,87,.1)}
+.reclist{display:grid;gap:8px;margin-top:8px}
+.reclist .btn{text-align:left;justify-content:flex-start}
